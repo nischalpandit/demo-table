@@ -1,29 +1,18 @@
-import { useEffect, useState } from 'react';
-import { fetchOrders, type Order } from './api';
+import { useQuery } from '@tanstack/react-query';
+import { fetchOrders } from './api';
 import { OrdersTable } from './OrdersTable';
 
 export function App() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error } = useQuery({ queryKey: ['orders'], queryFn: fetchOrders });
 
-  useEffect(() => {
-    fetchOrders()
-      .then((page) => {
-        setOrders(page.items);
-        setTotal(page.total);
-      })
-      .catch((e: Error) => setError(e.message));
-  }, []);
-
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <p role="alert">{error.message}</p>;
   return (
     <main>
       <h1>Orders</h1>
       <p>
-        Showing {orders.length} of {total}
+        Showing {data?.items.length ?? 0} of {data?.total ?? 0}
       </p>
-      <OrdersTable orders={orders} />
+      <OrdersTable orders={data?.items ?? []} />
     </main>
   );
 }
