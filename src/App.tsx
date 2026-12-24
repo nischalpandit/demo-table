@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { deleteOrder, downloadCsv, fetchOrders, fetchSummary } from './api';
+import { deleteOrder, downloadCsv, fetchOrders, fetchSummary, type Order } from './api';
 import { OrdersTable } from './OrdersTable';
 import { useDeleteWithUndo } from './useDeleteWithUndo';
 import { PAGE_SIZES, useUrlView, type SortKey, type View } from './useUrlView';
@@ -10,12 +10,14 @@ const SEARCH_DEBOUNCE_MS = 300;
 const formatAmount = (amount: number) =>
   amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function App() {
+const cents = (amount: number) => Math.round(amount * 100);
+
+/** `undoMs` is how long a deleted row can be restored before the delete is sent. */
+export function App({ undoMs = 5000 }: { undoMs?: number }) {
   const queryClient = useQueryClient();
   const { view, setView } = useUrlView();
-  const queryKey = useMemo(() => ['orders', view], [view]);
   const { data, error, isPlaceholderData } = useQuery({
-    queryKey,
+    queryKey: ['orders', view],
     queryFn: () => fetchOrders(view),
     // Keep showing the current page while the next one loads instead of flashing an empty table.
     placeholderData: keepPreviousData,
@@ -24,18 +26,21 @@ export function App() {
     () => ({ q: view.q, customer: view.customer, status: view.status, from: view.from, to: view.to }),
     [view.q, view.customer, view.status, view.from, view.to],
   );
-  const summaryKey = useMemo(() => ['orders', 'summary', filters], [filters]);
   const { data: summary } = useQuery({
-    queryKey: summaryKey,
+    queryKey: ['orders', 'summary', filters],
     queryFn: () => fetchSummary(filters),
     placeholderData: keepPreviousData,
   });
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const { pendingOrder, remove, undo } = useDeleteWithUndo(queryKey, summaryKey);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { pendingOrder, hidden, remove, undo } = useDeleteWithUndo({ delayMs: undoMs, onError: setDeleteError });
   const [search, setSearch] = useState(view.q);
 
-  // Selection only covers the rows on screen, so drop it whenever the view changes.
-  useEffect(() => setSelected(new Set()), [view]);
+  // Selection only covers the rows on screen, so drop it (and any old delete error) whenever the view changes.
+  useEffect(() => {
+    setSelected(new Set());
+    setDeleteError(null);
+  }, [view]);
 
   // Follow the URL when it changes from outside the box (Back/Forward).
   useEffect(() => setSearch(view.q), [view.q]);
@@ -47,7 +52,12 @@ export function App() {
     return () => clearTimeout(timer);
   }, [search, view.q, setView]);
 
-  const total = data?.total ?? 0;
+  // Orders being deleted stay out of the rows and the counts until their delete has gone through.
+  const rows = data?.items ?? [];
+  const hiddenRows = rows.filter((o) => hidden.has(o.id));
+  const orders = hiddenRows.length ? rows.filter((o) => !hidden.has(o.id)) : rows;
+  const total = (data?.total ?? 0) - hiddenRows.length;
+  const amount = summary && (cents(summary.amount) - hiddenRows.reduce((sum, o) => sum + cents(o.total), 0)) / 100;
   const pageCount = Math.max(1, Math.ceil(total / view.pageSize));
 
   // A shared link or a delete can leave us past the last page; move to the last real one.
@@ -58,7 +68,6 @@ export function App() {
     }
   }, [data, isPlaceholderData, pendingOrder, view.page, pageCount, setView]);
 
-  const orders = data?.items ?? [];
   const first = (view.page - 1) * view.pageSize + 1;
 
   const goTo = (page: number) => setView({ page });
@@ -89,9 +98,23 @@ export function App() {
   const toggleAll = () =>
     setSelected((prev) => (orders.every((o) => prev.has(o.id)) ? new Set() : new Set(orders.map((o) => o.id))));
 
+  const deleteRow = (order: Order) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      next.delete(order.id);
+      return next;
+    });
+    remove(order);
+  };
+
+  // Reload whatever happens: some deletes may have gone through even if others failed.
   const deleteSelected = async () => {
-    await Promise.all([...selected].map(deleteOrder));
+    const ids = [...selected];
     setSelected(new Set());
+    setDeleteError(null);
+    const results = await Promise.allSettled(ids.map(deleteOrder));
+    const failed = ids.filter((_, i) => results[i].status === 'rejected');
+    if (failed.length) setDeleteError(`Could not delete order${failed.length > 1 ? 's' : ''} ${failed.join(', ')}`);
     await queryClient.invalidateQueries({ queryKey: ['orders'] });
   };
 
@@ -144,12 +167,13 @@ export function App() {
             ? 'No orders found'
             : `Showing ${first}–${first + orders.length - 1} of ${total}`}
       </p>
-      <p>Total amount: {summary ? formatAmount(summary.amount) : '…'}</p>
+      <p>Total amount: {amount === undefined ? '…' : formatAmount(amount)}</p>
       <button onClick={() => downloadCsv(view)}>Export page (CSV)</button>
       <button disabled={selected.size === 0} onClick={deleteSelected}>
         Delete selected ({selected.size})
       </button>
       {error && <p role="alert">{error.message}</p>}
+      {deleteError && <p role="alert">{deleteError}</p>}
       {pendingOrder && (
         <p role="status">
           Order {pendingOrder.id} deleted. <button onClick={undo}>Undo</button>
@@ -164,7 +188,7 @@ export function App() {
           onSort={sortBy}
           onToggle={toggle}
           onToggleAll={toggleAll}
-          onDelete={remove}
+          onDelete={deleteRow}
         />
       </div>
       <nav aria-label="Pagination">

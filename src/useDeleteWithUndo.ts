@@ -1,64 +1,67 @@
-import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { deleteOrder, type Order, type OrdersPage, type Summary } from './api';
+import { deleteOrder, type Order } from './api';
 
-type Pending = {
-  order: Order;
-  pageKey: QueryKey;
-  summaryKey: QueryKey;
-  page: OrdersPage | undefined;
-  summary: Summary | undefined;
-};
+type Options = { delayMs?: number; onError?: (message: string) => void };
 
 /**
- * Hides the row at once and sends the delete after `delayMs` unless undone.
- * `pageKey` is the cached page on screen and `summaryKey` the cached summary of the same filters;
- * both are updated optimistically and restored on undo.
+ * Delete with undo. A deleted order is hidden at once and the request is sent after `delayMs` unless undone.
+ *
+ * `hidden` holds every order that is waiting for its undo window or for its request. The caller leaves these
+ * out of whatever it shows, whatever the server returns, so a reload in the meantime (paging, a filter change,
+ * the window regaining focus, a bulk delete) cannot bring the row back. An order leaves `hidden` on undo, or
+ * once its request has finished and the lists have been reloaded.
  */
-export function useDeleteWithUndo(pageKey: QueryKey, summaryKey: QueryKey, delayMs = 5000) {
+export function useDeleteWithUndo({ delayMs = 5000, onError }: Options = {}) {
   const queryClient = useQueryClient();
   const [pendingOrder, setPendingOrder] = useState<Order | null>(null);
-  const pending = useRef<Pending | null>(null);
+  const [hidden, setHidden] = useState<ReadonlyMap<number, Order>>(new Map());
+  const pending = useRef<Order | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+
+  const unhide = useCallback(
+    (id: number) =>
+      setHidden((prev) => {
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      }),
+    [],
+  );
 
   const flush = useCallback(() => {
     clearTimeout(timer.current);
-    const current = pending.current;
-    if (!current) return;
+    const order = pending.current;
+    if (!order) return;
     pending.current = null;
     setPendingOrder(null);
-    deleteOrder(current.order.id).finally(() => queryClient.invalidateQueries({ queryKey: ['orders'] }));
-  }, [queryClient]);
+    deleteOrder(order.id)
+      .catch((e: Error) => onError?.(`Could not delete order ${order.id}: ${e.message}`))
+      .then(() => queryClient.invalidateQueries({ queryKey: ['orders'] }))
+      .finally(() => unhide(order.id));
+  }, [queryClient, onError, unhide]);
 
   const remove = useCallback(
     (order: Order) => {
       flush();
-      const page = queryClient.getQueryData<OrdersPage>(pageKey);
-      const summary = queryClient.getQueryData<Summary>(summaryKey);
-      queryClient.setQueryData<OrdersPage>(pageKey, (p) =>
-        p && { ...p, items: p.items.filter((o) => o.id !== order.id), total: p.total - 1 },
-      );
-      queryClient.setQueryData<Summary>(summaryKey, (s) =>
-        s && { count: s.count - 1, amount: (Math.round(s.amount * 100) - Math.round(order.total * 100)) / 100 },
-      );
-      pending.current = { order, pageKey, summaryKey, page, summary };
+      pending.current = order;
       setPendingOrder(order);
+      setHidden((prev) => new Map(prev).set(order.id, order));
       timer.current = setTimeout(flush, delayMs);
     },
-    [flush, queryClient, delayMs, pageKey, summaryKey],
+    [flush, delayMs],
   );
 
   const undo = useCallback(() => {
     clearTimeout(timer.current);
-    const current = pending.current;
-    if (!current) return;
+    const order = pending.current;
+    if (!order) return;
     pending.current = null;
     setPendingOrder(null);
-    queryClient.setQueryData(current.pageKey, current.page);
-    queryClient.setQueryData(current.summaryKey, current.summary);
-  }, [queryClient]);
+    unhide(order.id);
+  }, [unhide]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  return { pendingOrder, remove, undo };
+  return { pendingOrder, hidden, remove, undo };
 }
