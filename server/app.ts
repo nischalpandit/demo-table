@@ -4,7 +4,19 @@ import { makeOrders, type Order } from './data';
 type Options = { minLatencyMs?: number; maxLatencyMs?: number };
 
 const SORTABLE: (keyof Order)[] = ['id', 'customer', 'status', 'total', 'createdAt'];
+const STATUSES: Order['status'][] = ['pending', 'paid', 'shipped', 'cancelled'];
 const CSV_COLUMNS: (keyof Order)[] = ['id', 'customer', 'status', 'total', 'createdAt'];
+
+const isValidDate = (value: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+};
 
 const csvCell = (value: unknown) => {
   const text = String(value);
@@ -26,22 +38,34 @@ export function createApp({ minLatencyMs = 50, maxLatencyMs = 1500 }: Options = 
   const encode = (offset: number) => Buffer.from(JSON.stringify({ offset })).toString('base64url');
   const decode = (cursor: string) => JSON.parse(Buffer.from(cursor, 'base64url').toString()).offset as number;
 
-  const select = (query: express.Request['query']): Order[] | null => {
+  const select = (query: express.Request['query']): { rows: Order[] } | { error: string } => {
     const q = String(query.q ?? '').trim().toLowerCase();
+    const status = String(query.status ?? '').trim().toLowerCase();
+    const from = String(query.from ?? '').trim();
+    const to = String(query.to ?? '').trim();
     const sort = String(query.sort ?? 'id') as keyof Order;
     const dir = query.dir === 'desc' ? -1 : 1;
-    if (!SORTABLE.includes(sort)) return null;
 
-    const rows = orders.filter(
-      (o) => !q || o.customer.toLowerCase().includes(q) || o.status.includes(q) || String(o.id) === q,
-    );
-    return [...rows].sort((a, b) => (a[sort] < b[sort] ? -dir : a[sort] > b[sort] ? dir : 0));
+    if (!SORTABLE.includes(sort)) return { error: 'bad sort' };
+    if (status && !(STATUSES as readonly string[]).includes(status)) return { error: 'bad status' };
+    if (from && !isValidDate(from)) return { error: 'bad date' };
+    if (to && !isValidDate(to)) return { error: 'bad date' };
+
+    const rows = orders.filter((o) => {
+      if (q && !o.customer.toLowerCase().includes(q) && String(o.id) !== q) return false;
+      if (status && o.status !== status) return false;
+      if (from && o.createdAt < from) return false;
+      if (to && o.createdAt > to) return false;
+      return true;
+    });
+    return { rows: [...rows].sort((a, b) => (a[sort] < b[sort] ? -dir : a[sort] > b[sort] ? dir : 0)) };
   };
 
   app.get('/api/orders', (req, res) => {
     const limit = Math.min(Number(req.query.limit ?? 20) || 20, 100);
-    const rows = select(req.query);
-    if (!rows) return res.status(400).json({ error: 'bad sort' });
+    const result = select(req.query);
+    if ('error' in result) return res.status(400).json({ error: result.error });
+    const { rows } = result;
 
     let offset = 0;
     if (typeof req.query.cursor === 'string' && req.query.cursor) {
@@ -57,8 +81,9 @@ export function createApp({ minLatencyMs = 50, maxLatencyMs = 1500 }: Options = 
   });
 
   app.get('/api/orders/export', (req, res) => {
-    const rows = select(req.query);
-    if (!rows) return res.status(400).json({ error: 'bad sort' });
+    const result = select(req.query);
+    if ('error' in result) return res.status(400).json({ error: result.error });
+    const { rows } = result;
     const lines = [CSV_COLUMNS.join(','), ...rows.map((o) => CSV_COLUMNS.map((c) => csvCell(o[c])).join(','))];
     res.type('text/csv').send(lines.join('\n') + '\n');
   });

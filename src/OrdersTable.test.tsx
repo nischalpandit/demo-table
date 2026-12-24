@@ -41,4 +41,24 @@ describe('OrdersTable', () => {
     fireEvent.click(screen.getAllByText('Delete')[0]);
     expect(onDelete).toHaveBeenCalledWith(orders[0]);
   });
+
+  it('renders sortable headers with aria-sort and reports clicked columns', () => {
+    const onSort = vi.fn();
+    render(
+      <OrdersTable
+        orders={orders}
+        selected={new Set()}
+        onToggle={vi.fn()}
+        onToggleAll={vi.fn()}
+        onDelete={vi.fn()}
+        sort="total"
+        dir="desc"
+        onSort={onSort}
+      />,
+    );
+    expect(screen.getByRole('columnheader', { name: 'Total' }).getAttribute('aria-sort')).toBe('descending');
+    expect(screen.getByRole('columnheader', { name: 'Customer' }).getAttribute('aria-sort')).toBe('none');
+    fireEvent.click(screen.getByRole('button', { name: 'Customer' }));
+    expect(onSort).toHaveBeenCalledWith('customer');
+  });
 });

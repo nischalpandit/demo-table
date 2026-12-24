@@ -1,4 +1,13 @@
 import type { Order } from './api';
+import type { SortDir, SortField } from './urlState';
+
+const COLUMNS: { key: SortField; label: string }[] = [
+  { key: 'id', label: 'ID' },
+  { key: 'customer', label: 'Customer' },
+  { key: 'status', label: 'Status' },
+  { key: 'total', label: 'Total' },
+  { key: 'createdAt', label: 'Created' },
+];
 
 type Props = {
   orders: Order[];
@@ -6,22 +15,66 @@ type Props = {
   onToggle: (id: number) => void;
   onToggleAll: () => void;
   onDelete: (order: Order) => void;
+  sort?: SortField;
+  dir?: SortDir;
+  onSort?: (field: SortField) => void;
+  busy?: boolean;
 };
 
-export function OrdersTable({ orders, selected, onToggle, onToggleAll, onDelete }: Props) {
+export function OrdersTable({
+  orders,
+  selected,
+  onToggle,
+  onToggleAll,
+  onDelete,
+  sort,
+  dir,
+  onSort,
+  busy = false,
+}: Props) {
   const allSelected = orders.length > 0 && orders.every((o) => selected.has(o.id));
+
   return (
-    <table>
+    <table aria-busy={busy} className={busy ? 'orders-table is-busy' : 'orders-table'}>
       <thead>
         <tr>
           <th>
-            <input type="checkbox" aria-label="Select all" checked={allSelected} onChange={onToggleAll} />
+            <input
+              type="checkbox"
+              aria-label="Select all"
+              checked={allSelected}
+              disabled={busy || orders.length === 0}
+              onChange={onToggleAll}
+            />
           </th>
-          <th>ID</th>
-          <th>Customer</th>
-          <th>Status</th>
-          <th>Total</th>
-          <th>Created</th>
+          {COLUMNS.map((col) => {
+            const isSorted = sort === col.key;
+            const ariaSort = onSort
+              ? isSorted
+                ? dir === 'desc'
+                  ? 'descending'
+                  : 'ascending'
+                : 'none'
+              : undefined;
+            return (
+              <th key={col.key} aria-sort={ariaSort}>
+                {onSort ? (
+                  <button
+                    type="button"
+                    className={isSorted ? 'sort-btn is-active' : 'sort-btn'}
+                    onClick={() => onSort(col.key)}
+                  >
+                    {col.label}
+                    <span aria-hidden="true" className="sort-indicator">
+                      {isSorted ? (dir === 'desc' ? ' ↓' : ' ↑') : ''}
+                    </span>
+                  </button>
+                ) : (
+                  col.label
+                )}
+              </th>
+            );
+          })}
           <th />
         </tr>
       </thead>
@@ -33,6 +86,7 @@ export function OrdersTable({ orders, selected, onToggle, onToggleAll, onDelete 
                 type="checkbox"
                 aria-label={`Select order ${o.id}`}
                 checked={selected.has(o.id)}
+                disabled={busy}
                 onChange={() => onToggle(o.id)}
               />
             </td>
@@ -42,7 +96,9 @@ export function OrdersTable({ orders, selected, onToggle, onToggleAll, onDelete 
             <td>{o.total.toFixed(2)}</td>
             <td>{o.createdAt}</td>
             <td>
-              <button onClick={() => onDelete(o)}>Delete</button>
+              <button type="button" disabled={busy} onClick={() => onDelete(o)}>
+                Delete
+              </button>
             </td>
           </tr>
         ))}
