@@ -1,14 +1,26 @@
 import type { Order } from './api';
+import type { SortDir, SortKey } from './useUrlView';
 
 type Props = {
   orders: Order[];
   selected: Set<number>;
+  sort: SortKey;
+  dir: SortDir;
+  onSort: (column: SortKey) => void;
   onToggle: (id: number) => void;
   onToggleAll: () => void;
   onDelete: (order: Order) => void;
 };
 
-export function OrdersTable({ orders, selected, onToggle, onToggleAll, onDelete }: Props) {
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'id', label: 'ID' },
+  { key: 'customer', label: 'Customer' },
+  { key: 'status', label: 'Status' },
+  { key: 'total', label: 'Total' },
+  { key: 'createdAt', label: 'Created' },
+];
+
+export function OrdersTable({ orders, selected, sort, dir, onSort, onToggle, onToggleAll, onDelete }: Props) {
   const allSelected = orders.length > 0 && orders.every((o) => selected.has(o.id));
   return (
     <table>
@@ -17,11 +29,17 @@ export function OrdersTable({ orders, selected, onToggle, onToggleAll, onDelete 
           <th>
             <input type="checkbox" aria-label="Select all" checked={allSelected} onChange={onToggleAll} />
           </th>
-          <th>ID</th>
-          <th>Customer</th>
-          <th>Status</th>
-          <th>Total</th>
-          <th>Created</th>
+          {COLUMNS.map(({ key, label }) => {
+            const active = key === sort;
+            return (
+              <th key={key} aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+                <button type="button" onClick={() => onSort(key)}>
+                  {label}
+                  {active && (dir === 'asc' ? ' ▲' : ' ▼')}
+                </button>
+              </th>
+            );
+          })}
           <th />
         </tr>
       </thead>

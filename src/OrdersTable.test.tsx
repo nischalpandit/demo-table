@@ -7,8 +7,8 @@ const orders = [
 ];
 
 const renderTable = (selected = new Set<number>()) => {
-  const handlers = { onToggle: vi.fn(), onToggleAll: vi.fn(), onDelete: vi.fn() };
-  render(<OrdersTable orders={orders} selected={selected} {...handlers} />);
+  const handlers = { onSort: vi.fn(), onToggle: vi.fn(), onToggleAll: vi.fn(), onDelete: vi.fn() };
+  render(<OrdersTable orders={orders} selected={selected} sort="total" dir="desc" {...handlers} />);
   return handlers;
 };
 
@@ -40,5 +40,13 @@ describe('OrdersTable', () => {
     const { onDelete } = renderTable();
     fireEvent.click(screen.getAllByText('Delete')[0]);
     expect(onDelete).toHaveBeenCalledWith(orders[0]);
+  });
+
+  it('marks the sorted column and reports header clicks', () => {
+    const { onSort } = renderTable();
+    expect(screen.getByRole('columnheader', { name: /Total/ }).getAttribute('aria-sort')).toBe('descending');
+    expect(screen.getByRole('columnheader', { name: /Customer/ }).getAttribute('aria-sort')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Customer' }));
+    expect(onSort).toHaveBeenCalledWith('customer');
   });
 });

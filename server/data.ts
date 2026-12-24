@@ -7,7 +7,7 @@ export type Order = {
 };
 
 const customers = ['Alice', 'Bob', 'Carla', 'Dmitri', 'Eve', 'Farid', 'Grace', 'Hiro', 'Ines', 'Jon'];
-const statuses: Order['status'][] = ['pending', 'paid', 'shipped', 'cancelled'];
+export const statuses: Order['status'][] = ['pending', 'paid', 'shipped', 'cancelled'];
 
 function seeded(seed: number) {
   let s = seed;
